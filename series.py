@@ -3,6 +3,8 @@ Pure functions; suggestions only, no virality promise."""
 import json
 import shutil
 
+import atelier_rules
+
 HASHTAGS = {
     'Deutsch (de-DE)': ['#KI', '#Früchte', '#Drama', '#Geschichte', '#Familie', '#fürdich'],
     'Français (fr-FR)': ['#IA', '#fruits', '#drame', '#histoire', '#famille', '#pourtoi'],
@@ -25,7 +27,7 @@ def part_of(j):
     return int(j.get('series', {}).get('part', 1))
 
 
-def brief(previous, owner_note=''):
+def brief(previous, owner_note='', plan=None):
     """Brief of the next part: same main characters, direct continuation, new twist."""
     s = previous.get('script', {})
     last = (previous.get('scenes') or [{}])[-1]
@@ -40,7 +42,8 @@ def brief(previous, owner_note=''):
             f"Garde exactement les mêmes personnages principaux (mêmes id, noms et apparences) : {json.dumps(cast, ensure_ascii=False)}. "
             f"Fin de l'épisode précédent : {last.get('meaning', '')} — dernières répliques : {lines}. "
             "Rappelle l'enjeu en une réplique dès la première seconde, ajoute une nouvelle complication, termine sur un rebondissement qui appelle la partie suivante. "
-            "Aucune scène ni réplique ne doit répéter l'épisode précédent." + continuity)
+            "Aucune scène ni réplique ne doit répéter l'épisode précédent. " + atelier_rules.NEXT_PART_RULE
+            + atelier_rules.series_plan_text(plan, part_of(previous) + 1) + continuity)
     return (text + (' Idée du propriétaire : ' + owner_note if owner_note else ''))[:4000]
 
 

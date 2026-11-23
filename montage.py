@@ -8,7 +8,11 @@ import math
 # « Rendu film » (owner 11/11/2026: « pas de saut d'image, pas de zoom excessif, comme un film »): no digital zoom or
 # reframing added at the montage, light fade, natural pauses kept, and each clip starts from the last image of the
 # previous clip when both happen in the same place (raccord).
-DEFAULT = {'transition': 'fade_short', 'fast_cuts': False, 'cut_silences': False, 'karaoke': True, 'zoom': False, 'raccord': True, 'upscale': False}
+DEFAULT = {'transition': 'fade_short', 'fast_cuts': False, 'cut_silences': False, 'karaoke': True, 'zoom': False, 'raccord': True, 'upscale': False,
+           # Atelier 1.0.41 (23/11/2026): every clip at the same loudness (on by default) and a slightly faster video
+           # for a slow one, without changing the pitch of the voices.
+           'equalize': True, 'speed': 1.0}
+SPEEDS = (1.0, 1.05, 1.1, 1.15)
 # Episodes made before these settings keep their old look: slow zoom, straight cuts, nothing trimmed, no raccord.
 LEGACY = {'transition': 'cut', 'fast_cuts': False, 'cut_silences': False, 'zoom': True, 'raccord': False, 'upscale': True}
 FADES = {'cut': 0.0, 'fade_short': 0.25, 'fade_long': 0.6}
@@ -25,8 +29,16 @@ def validate(value, current=None):
             if v not in FADES:
                 raise ValueError('Transition inconnue')
             out[key] = v
-        elif key in ('fast_cuts', 'cut_silences', 'karaoke', 'zoom', 'raccord', 'upscale'):
+        elif key in ('fast_cuts', 'cut_silences', 'karaoke', 'zoom', 'raccord', 'upscale', 'equalize'):
             out[key] = bool(v)
+        elif key == 'speed':
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                raise ValueError('Vitesse inconnue') from None
+            if v not in SPEEDS:
+                raise ValueError('Vitesse : 1, 1,05, 1,1 ou 1,15')
+            out[key] = v
         else:
             raise ValueError('Réglage de montage inconnu')
     return out
@@ -44,7 +56,9 @@ def summary(settings):
                        'raccord entre clips' if s.get('raccord') else 'clips indépendants',
                        'agrandi en 1080p' if s.get('upscale', True) else '720p natif',
                        'silences coupés' if s['cut_silences'] else 'silences gardés',
-                       'sous-titres karaoké' if s['karaoke'] else 'sous-titres simples'])
+                       'sous-titres karaoké' if s['karaoke'] else 'sous-titres simples']
+                      + (['volume égalisé'] if s.get('equalize', True) else [])
+                      + ([f"vitesse × {str(s['speed']).replace('.', ',')}"] if float(s.get('speed') or 1) != 1 else []))
 
 
 def zoom(index, length, fast_cuts, fps=30):
@@ -130,3 +144,16 @@ def crossfade(lengths, fade):
     parts.append('[vx]ass=subtitles.ass[v]')
     parts.append('[a]loudnorm=I=-14:TP=-1.5:LRA=11[ao]')
     return ';'.join(parts)
+
+
+def clip_audio_filter(settings):
+    """Audio of one clip before the concat: same loudness for every clip when « Égaliser le volume » is on."""
+    return ('loudnorm=I=-16:TP=-1.5:LRA=11,' if (settings or {}).get('equalize', True) else '') + 'apad'
+
+
+def speed_filters(speed):
+    """(video, audio) filters that speed the final video up without changing the pitch (atempo keeps it)."""
+    speed = float(speed or 1)
+    if speed == 1:
+        return None
+    return f'setpts=PTS/{speed:g}', f'atempo={speed:g}'

@@ -9,6 +9,41 @@ version : `docs/MODE-EMPLOI.md` (section 12 : ce qui change pour l'utilisateur, 
 
 
 
+## 0.1.96.37 (23/11/2026)
+Ce qui vient de la lecture complète de la formation Atelier Gourmand (version 1.0.43, 23/11) : `docs/sudf/SKOOL-ATELIER-2026-11-23.md`.
+
+**Ajouté**
+- **Règles mesurées par l'Atelier dans le prompt d'histoire** (`atelier_rules.py`) :
+  - titre de 2 à 5 mots ;
+  - un seul secret révélé, et les larmes réservées aux deux derniers plans ;
+  - des prénoms qui ne commencent pas par les mêmes trois lettres, et pas de tic de réplique ;
+  - au plus 2 répliques par plan de 6 s et 3 mots par seconde ;
+  - un cadrage différent à chaque plan, qui commence sur un geste ;
+  - 2 personnages par plan, 3 au plus.
+
+  Pour les prompts d'image et de clip :
+  - un seul personnage parle, les autres ont « la bouche fermée » ;
+  - « un seul plan continu, cadré comme l'image » ;
+  - on décrit sans jamais interdire, et personne n'entre ni ne traverse ;
+  - environ 1 500 caractères.
+
+  Une virale refaite garde sa mécanique et change tout le reste. Une recréation fidèle ne reçoit que les règles de rendu.
+- **Débit** dans Créer (Lent, Normal ou Rapide). « Lent » donne 20 % de mots en moins par plan. « Rapide » serre les échanges sans ajouter de mots.
+- **Série prévue** dans Créer (un épisode, 3, 4 ou 5 parties). La partie 1 écrit `series_plan` et garde un secret. Chaque suite reprend ce qui était prévu.
+- **Partie suivante en quatre temps** (payer, monter, retourner, rouvrir), pour toutes les suites.
+- **« 💡 Pour une histoire plus forte »** sur l'épisode. Il signale : titre trop long, larmes trop tôt, prénoms proches, tic, plus de 3 mots/s, plans trop peuplés, deux voix dans beaucoup de plans, entrées en transparence, texte de clip trop long. Rien ne bloque : « ✎ Retoucher le texte » ou « J'ai compris ».
+- **Compteur de mots par seconde** dans chaque scène.
+- **« Ça parle vite »** sur la vidéo finie, au-delà de 3,2 mots/s. L'alerte propose de remonter sans couper les silences, ou de passer en débit Lent.
+- **Montage** (Mes comptes) :
+  - « Égaliser le volume des clips », coché par défaut ;
+  - « Vitesse » × 1,05, × 1,1 ou × 1,15, sans changer la hauteur des voix.
+- **📁 Dossier de création** (zip avec la fiche, le texte de chaque scène, le journal daté, les personnages et les planches), pour un recours TikTok « contenu non original ».
+
+**Corrigé**
+- Les règles de plan demandaient « entrer… traverser jusqu'à une porte ». L'Atelier a mesuré que ces entrées font apparaître le personnage en transparence. Il est maintenant déjà dans le cadre au début du plan.
+
+Tests : `tests/test_atelier_rules.py` (7 tests). Suite Python 614/614. Six tests navigateur (.cjs) échouaient déjà avant ces changements ; ils sont inchangés.
+
 ## 0.1.96.36 (23/11/2026)
 **Ajouté**
 - **Clé API Claude (facultatif)** dans Réglages : chaque élève peut coller sa propre clé (console.anthropic.com › API Keys) et la vérifier avec « Tester ». Quand une histoire est « Écrite par Claude », le texte est alors écrit directement par l'API (modèle choisi dans « Modèle Claude » ; Fable 5.1 → Fable 5.2), sans onglet claude.ai.

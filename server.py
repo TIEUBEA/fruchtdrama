@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64, copy, datetime as dt, hashlib, hmac, http.server, json, mimetypes, os, pathlib, re, secrets, shutil, subprocess, threading, time, urllib.parse, uuid, zipfile
 import flow_accounts
 import claude_api
+import atelier_rules
 import source_video
 import flow_credits
 import editorial
@@ -1121,7 +1122,7 @@ def translation_prompt(j):
 PLAN_RULES='''
 PLANS (règles de mise en scène) :
 - Chaque plan apporte une information NEUVE (champ apporte) et sert l’histoire (champ sert) ; aucun plan de remplissage.
-- Commence le plan sur un geste ou un indice visible et termine-le avec une conséquence nouvelle. Varie le cadrage entre plans voisins. Une action principale lisible sur téléphone suffit. Alterne les moments immobiles et les déplacements motivés par l’histoire : entrer, suivre quelqu’un, traverser jusqu’à une porte ou s’approcher pour intervenir. Dans deplacement, indique qui bouge, son départ et sa destination. Prévois un cadrage qui laisse la place dès la première image.
+- Commence le plan sur un geste ou un indice visible et termine-le avec une conséquence nouvelle. Varie le cadrage entre plans voisins. Une action principale lisible sur téléphone suffit. Alterne les moments immobiles et les déplacements motivés par l’histoire : suivre quelqu’un ou s’approcher pour intervenir ; un personnage qui arrive est déjà dans le cadre au début du plan (une entrée par la porte le fait apparaître en transparence). Dans deplacement, indique qui bouge, son départ et sa destination. Prévois un cadrage qui laisse la place dès la première image.
 - Décris ce qui est visible par des consignes positives. Réserve les larmes, cris et gouttes de sueur aux plans qui les justifient. Un personnage silencieux réagit avec les yeux, les sourcils ou les mains, bouche fermée.
 - La dernière action de chaque plan est un geste qui ferme le plan et appelle le suivant (porte qui s’ouvre, objet qui tombe, regard choqué vers…) : c’est la transition.
 - Chaque réplique va au personnage qui parle vraiment à l’image ; les autres personnages présents sont dans muets. Chaque réplique a son jeu (comment elle est dite).
@@ -1462,6 +1463,10 @@ def script_prompt(j):
         guidance=editorial.instructions(j,STATE['jobs'])+'\nRéférences comparées : '+json.dumps(j.get('candidates',[])[:6],ensure_ascii=False)+'\nCorrections demandées : '+json.dumps(j.get('editorial_feedback',[]),ensure_ascii=False)
     else:guidance=editorial.STORY_CRAFT
     guidance+=PLAN_RULES
+    # Atelier rules measured on thousands of fruit videos (23/11/2026, atelier_rules.py).
+    first_part=series.part_of(j)==1
+    guidance+=atelier_rules.prompt_rules(identical=identical,remake=owner_link and not identical,
+                                         series_parts=j['config'].get('series_parts') if first_part else None,pace=atelier_rules.pace_of(j['config']))
     if engines.of(j)=='flow' or engine_chain.flow_grok_policy(STATE.get('settings'),j['config']):
         guidance+=FLOW_SCENE_RULES
     if not identical:
@@ -2586,8 +2591,19 @@ def edit_script(j,changes):
     j['script']=draft;j['title']=draft['title']
     for scene,source in zip(j['scenes'],draft['scenes']):scene['dialogue']=copy.deepcopy(source['dialogue'])
     d=job_dir(j);(d/'scenario.json').write_text(json.dumps(draft,ensure_ascii=False,indent=2),'utf-8');(d/'description.txt').write_text(draft['description'],'utf-8')
+    refresh_story_tips(j)
     event(j,'Histoire corrigée par le propriétaire avant les images.')
     return True
+
+def refresh_story_tips(j):
+    """« 💡 Pour une histoire plus forte » (Atelier 1.0.31): advice only, nothing blocks."""
+    try:
+        tips=atelier_rules.story_tips(j.get('script') or {},engines.spec(j)['seconds'])
+    except Exception as e:
+        log_error('Conseils d’histoire',e);tips=[]
+    if tips:j['story_tips']=tips
+    else:j.pop('story_tips',None)
+    j.pop('story_tips_seen',None)
 
 def store_script(j,s):
     if s.get('production_id') and s['production_id']!=j['id']:raise ValueError('Ce scénario appartient à une autre production')
@@ -2625,6 +2641,7 @@ def store_script(j,s):
         editorial.validate(s,j,STATE['jobs'])
     j.pop('editorial_feedback',None);j.pop('rejected_script',None)
     j['script']=s; j['characters']=copy.deepcopy(s['characters']); j['scenes']=copy.deepcopy(s['scenes']); j['title']=s['title']; j['stage']='characters'; j['status']='running'
+    refresh_story_tips(j)
     v=j.get('variant') or {}
     if v.get('kind')=='language':
         # Same boards and cast images: only the clips (voices) are made again.
@@ -2996,7 +3013,7 @@ def _render_job(id):
             if shift>0:lead=shift
             elif shift<0:cut=max(cut,-shift)
             speech=montage.shift(speech,cut)
-            args=[ff,'-y',*(['-ss',f'{cut:g}'] if cut else []),'-i',str(src),'-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-map','0:v:0','-map','0:a:0' if audio else '1:a:0','-vf',(f'tpad=start_mode=clone:start_duration={lead:g},' if lead else '')+f'scale={frame_size(j)[0]}:{frame_size(j)[1]}:force_original_aspect_ratio=increase:flags=lanczos,crop={frame_size(j)[0]}:{frame_size(j)[1]},fps=30,'+(f"zoompan=z='{montage.zoom(i,length,mset['fast_cuts'])}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={frame_size(j)[0]}x{frame_size(j)[1]}:fps=30," if not exact and j['config'].get('dynamic',True) and (mset.get('zoom',True) or mset['fast_cuts']) else '')+'unsharp=5:5:0.5:5:5:0,setsar=1,tpad=stop_mode=clone:stop_duration='+f'{length:g}','-af','apad','-t',f'{length:g}','-c:v','libx264','-preset','medium','-crf','17','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2',str(out)]
+            args=[ff,'-y',*(['-ss',f'{cut:g}'] if cut else []),'-i',str(src),'-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-map','0:v:0','-map','0:a:0' if audio else '1:a:0','-vf',(f'tpad=start_mode=clone:start_duration={lead:g},' if lead else '')+f'scale={frame_size(j)[0]}:{frame_size(j)[1]}:force_original_aspect_ratio=increase:flags=lanczos,crop={frame_size(j)[0]}:{frame_size(j)[1]},fps=30,'+(f"zoompan=z='{montage.zoom(i,length,mset['fast_cuts'])}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={frame_size(j)[0]}x{frame_size(j)[1]}:fps=30," if not exact and j['config'].get('dynamic',True) and (mset.get('zoom',True) or mset['fast_cuts']) else '')+'unsharp=5:5:0.5:5:5:0,setsar=1,tpad=stop_mode=clone:stop_duration='+f'{length:g}','-af',montage.clip_audio_filter(mset),'-t',f'{length:g}','-c:v','libx264','-preset','medium','-crf','17','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2',str(out)]
             run_command(args)
             # With a fade, the next clip starts while this one ends: captions move with it.
             offset=start;start+=length-(fade if i<len(j['scenes'])-1 else 0);lengths.append(length)
@@ -3034,6 +3051,12 @@ def _render_job(id):
             run_command([ff,'-y',*[x for i in range(len(lengths)) for x in ('-i',f'normalized_{i:02}.mp4')],'-filter_complex',graph,'-map','[v]','-map','[ao]',*encode],cwd=d)
         else:
             run_command([ff,'-y','-f','concat','-safe','0','-i','concat.txt','-vf','ass=subtitles.ass','-af','loudnorm=I=-14:TP=-1.5:LRA=11',*encode],cwd=d)
+        speed=1.0 if exact else float(mset.get('speed') or 1)
+        if speed!=1:
+            # « Vitesse » (Atelier 1.0.41): the whole video a little faster, voices at the same pitch.
+            vf,af=montage.speed_filters(speed)
+            run_command([ff,'-y','-i','final.mp4','-vf',vf,'-af',af,*encode[:-1],'final_speed.mp4'],cwd=d)
+            os.replace(d/'final_speed.mp4',d/'final.mp4')
         # Owner rule (04/11/2026): whatever the clip resolution (Flow 720p, Grok 480p), the video to publish is 1080p.
         check_publish_size(shutil.which('ffprobe'),d/'final.mp4',frame_size(j))
         if j.get('cover_file'):
@@ -3048,11 +3071,18 @@ def _render_job(id):
         with LOCK:
             actual=job_by(id)
             if actual is None:return
-            actual['stage']='done'; actual['status']='done'; actual['rendered_at']=now(); actual['final']=asset_url(actual,'final.mp4'); actual['cover']=asset_url(actual,cover_file); actual['qc']={'export':'Réussi : MP4 '+('horizontal ' if horizontal(j) else 'vertical ')+'{} × {}'.format(*frame_size(j))+', haute qualité, audio normalisé.','subtitles':f'{aligned_count}/{len(j["scenes"])} scènes calées sur reconnaissance vocale ; autres timings estimés. Contrôle à l’écoute nécessaire.','lips':'Synchronisation labiale non vérifiée automatiquement.','duration':round(sum(lengths)-fade*max(len(lengths)-1,0)),'duration_target':montage.target(j['config'].get('duration')),'montage':montage.summary({**mset,'karaoke':bool(j['config'].get('karaoke'))})+('' if subtitles else ' · sans sous-titres')}; event(actual,'Export terminé. Un contrôle visuel et audio reste nécessaire avant publication.')
+            actual['stage']='done'; actual['status']='done'; actual['rendered_at']=now(); actual['final']=asset_url(actual,'final.mp4'); actual['cover']=asset_url(actual,cover_file); actual['qc']={'export':'Réussi : MP4 '+('horizontal ' if horizontal(j) else 'vertical ')+'{} × {}'.format(*frame_size(j))+', haute qualité, audio normalisé.','subtitles':f'{aligned_count}/{len(j["scenes"])} scènes calées sur reconnaissance vocale ; autres timings estimés. Contrôle à l’écoute nécessaire.','lips':'Synchronisation labiale non vérifiée automatiquement.','duration':round((sum(lengths)-fade*max(len(lengths)-1,0))/speed),'duration_target':montage.target(j['config'].get('duration')),'montage':montage.summary({**mset,'karaoke':bool(j['config'].get('karaoke'))})+('' if subtitles else ' · sans sous-titres')}; event(actual,'Export terminé. Un contrôle visuel et audio reste nécessaire avant publication.')
             if exact:
                 actual['qc'].update(duration_target=expected,montage='Coupes au rythme de la source et bande-son d’origine.',subtitles='Aucun sous-titre ajouté.')
-            goal=expected if exact else montage.target(actual['config'].get('duration'));got=sum(lengths)-fade*max(len(lengths)-1,0)
+            goal=expected if exact else montage.target(actual['config'].get('duration'));got=(sum(lengths)-fade*max(len(lengths)-1,0))/speed
             if goal and got<goal-0.05:event(actual,f'Durée finale {got:.1f} s, en dessous des {goal:g} s visés : il manque des plans. Ajoutez une scène ou reprenez avec une durée plus courte.'); check_originality(actual)
+            if not exact:
+                # « Ça parle vite » (Atelier 1.0.40): words per second of the finished video.
+                rate=atelier_rules.speech_rate(actual.get('scenes'),got)
+                actual['qc']['speech_rate']=rate
+                alert=atelier_rules.speech_alert(rate,mset.get('cut_silences'))
+                if alert:actual['speech_alert']=alert;event(actual,alert)
+                else:actual.pop('speech_alert',None)
             backup_story(actual)
             if actual['config'].get('also_horizontal') and not horizontal(actual) and not any((x.get('variant') or {}).get('of')==actual['id'] and x['variant'].get('kind')=='horizontal' for x in STATE['jobs']):
                 # Format "Les deux": the 16:9 version starts by itself once the vertical one is done.
@@ -3280,6 +3310,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if lane_busy(j,'video'):continue
                         if not j['scenes'][int(t['slot'].split(':')[1])].get('clip'):rows.append(t);seen.add(key)
                     return self.send_json(rows[:3])
+            m=re.fullmatch(r'/api/job/([a-f0-9]{16})/dossier\.zip',path)
+            if m:
+                # « 📁 Dossier de création » (Atelier 1.0.40): what backs a TikTok « contenu non original » appeal.
+                with LOCK:
+                    j=job_by(m.group(1))
+                    if not j:return self.send_json({'error':'Projet inconnu'},404)
+                    j=copy.deepcopy(j)
+                data=atelier_rules.creation_dossier(j,job_dir(j))
+                return self.send_bytes(data,'application/zip',download=re.sub(r'[^\w-]+','-',j.get('title') or 'episode')[:40]+'-dossier-creation.zip')
             m=re.fullmatch(r'/api/job/([a-f0-9]{16})/images\.zip',path)
             if m:
                 # "Télécharger les images": character sheet, boards and cover in one archive.
@@ -3794,6 +3833,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     fmt=req.get('format','vertical');cfg['format']='horizontal' if fmt=='horizontal' else None;cfg['also_horizontal']=fmt=='both'
                     if req.get('characters','simple') not in ('simple','detailed'):raise ValueError('Niveau de personnages inconnu')
                     cfg['characters_detail']=cfg.pop('characters',None) or 'simple'
+                    # Atelier « Débit » and « Série » (3, 4 or 5 parts planned from part 1), 23/11/2026.
+                    cfg['pace']=atelier_rules.validate_pace(req.get('pace'))
+                    cfg['series_parts']=atelier_rules.validate_series_parts(req.get('series_parts'))
                     source=str(b.get('source_url','')).strip()
                     captures=source_video.decode_captures(b.get('captures')) if source else []
                     if source:
@@ -4101,8 +4143,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         # P3-1: next part with the same cast; research is skipped (the story continues).
                         if j['status']!='done':raise ValueError('Terminez d’abord cet épisode')
                         part=series.part_of(j)+1;cfg={**copy.deepcopy(j['config']),'dry_run':False}
-                        nxt={'id':uid(),'title':j.get('title','Épisode')+' — partie '+str(part),'brief':series.brief(j,str(b.get('note',''))[:500]),'config':cfg,
-                             'series':{'id':j.get('series',{}).get('id',j['id']),'part':part,'previous':j['id']},'selected':j.get('selected') or {'title':j.get('title'),'url':''},
+                        plan=(j.get('series') or {}).get('plan') or (j.get('script') or {}).get('series_plan')
+                        note=str(b.get('note',''))[:500]
+                        nxt={'id':uid(),'title':j.get('title','Épisode')+' — partie '+str(part),'brief':series.brief(j,note,plan=plan),'config':cfg,
+                             'series':{'id':j.get('series',{}).get('id',j['id']),'part':part,'previous':j['id'],**({'plan':plan} if plan else {})},'selected':j.get('selected') or {'title':j.get('title'),'url':''},
                              'flow_profile':j.get('flow_profile'),'status':'running','stage':'script','created':now(),'updated':now(),'events':[],'candidates':[],'characters':[],'scenes':[]}
                         for key in ('editorial_version','retention_version','hook_version','quality_version','cover_style','character_sheet'):
                             if key in j:nxt[key]=j[key]

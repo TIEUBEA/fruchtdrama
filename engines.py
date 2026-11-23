@@ -53,9 +53,14 @@ def clip_length(j, actual, scene=None):
 MAX_DIALOGUE_TURNS = 3
 
 
+# « Débit » (Atelier 1.0.29, 23/11/2026): « Lent » gives fewer words per scene; « Normal » and « Rapide » keep 3 words/s.
+PACE_FACTOR = {'slow': 0.8, 'normal': 1.0, 'fast': 1.0}
+
+
 def word_limit(j, base=24):
-    """Spoken words per scene scale with the clip duration (24 words for 8 s)."""
-    return max(8, int(base * spec(j)['seconds'] / 8))
+    """Spoken words per scene scale with the clip duration (24 words for 8 s) and the chosen « Débit »."""
+    factor = PACE_FACTOR.get((j.get('config') or {}).get('pace') or 'normal', 1.0)
+    return max(8, int(base * spec(j)['seconds'] / 8 * factor))
 
 
 def words_for(engine, base=24):
