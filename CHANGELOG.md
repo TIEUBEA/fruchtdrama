@@ -9,6 +9,13 @@ version : `docs/MODE-EMPLOI.md` (section 12 : ce qui change pour l'utilisateur, 
 
 
 
+## 0.1.96.36 (23/11/2026)
+**Ajouté**
+- **Clé API Claude (facultatif)** dans Réglages : chaque élève peut coller sa propre clé (console.anthropic.com › API Keys) et la vérifier avec « Tester ». Quand une histoire est « Écrite par Claude », le texte est alors écrit directement par l'API (modèle choisi dans « Modèle Claude » ; Fable 5.1 → Fable 5.2), sans onglet claude.ai.
+- **Repli automatique** : sans clé, ou si l'API échoue (clé refusée, crédit épuisé, service occupé, réseau, refus, réponse coupée), la même tâche repart vers l'onglet Claude du navigateur, comme avant ; le journal de l'épisode le dit en clair. Les demandes avec pièces jointes (vidéo source, images) restent dans le navigateur.
+- La clé est rangée dans `data/claude_api.key` (droits 600) : jamais envoyée à la page (seulement « sk-ant-…1234 »), jamais dans le rapport de panne, jamais dans le zip (package.py n'emporte aucun fichier de data/). Aucune dépendance nouvelle (bibliothèque standard).
+- Tests : `tests/test_claude_api.py` (8 tests) ; suite complète 607/607.
+
 ## 0.1.96 (06/11/2026)
 Cas réel du 06/11 à 15 h 36 : Arena « Page vide ou bloquée » puis Grok « champ d'image introuvable ». Corrigé en regardant les vraies pages (Chrome invisible, profil du propriétaire).
 

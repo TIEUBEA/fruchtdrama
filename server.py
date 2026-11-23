@@ -2,6 +2,7 @@
 from __future__ import annotations
 import base64, copy, datetime as dt, hashlib, hmac, http.server, json, mimetypes, os, pathlib, re, secrets, shutil, subprocess, threading, time, urllib.parse, uuid, zipfile
 import flow_accounts
+import claude_api
 import source_video
 import flow_credits
 import editorial
@@ -451,6 +452,7 @@ def stall_info(j,moment=None):
     return None
 
 def task_stall(j,task,moment,ago,shared):
+    if task.get('client')=='api' and task['status']=='claimed':return None  # API call in progress (claude_api.TIMEOUT)
     kind=task.get('kind','');service=SERVICE.get((task.get('payload') or {}).get('provider'),'Google Flow' if kind=='flow_video' else engines.ENGINES.get((task.get('payload') or {}).get('engine'),{}).get('label','Grok, Arena ou Vidogrid') if kind=='engine_video' else 'le site')
     online=[c for c in STATE['clients'].values() if not c.get('disabled') and (ago(c.get('seen')) or 1e9)<STALL_ONLINE]
     paid=kind in ('flow_video','engine_video')
@@ -485,6 +487,10 @@ def task_stall(j,task,moment,ago,shared):
                 'hint':'Regarde l’onglet '+service+' dans la fenêtre FruchtDrama. '+('Relancer ne coûte rien de plus.' if untouched else retry_note),'retry':True,'paid':paid and not untouched,'since':task.get('claimed')}
     return None
 
+def claude_api_view():
+    key=claude_api.load(DATA)
+    return {'set':bool(key),'masked':claude_api.masked(key)}
+
 def public_state(light=False):
     account_usage.number_flow(STATE)  # « Compte 1, 2, 3… » stable, before the copy
     s=copy.deepcopy({k:v for k,v in STATE.items() if k not in ('token','tasks')})
@@ -507,6 +513,7 @@ def public_state(light=False):
         public['can_split']=exact_remake(j) and len(j.get('scenes') or [])*engines.spec(j)['seconds']>REMAKE_PART+8
         public['can_finish_now']=j.get('stage') in ('images','clips') and j.get('status')!='done' and bool((j.get('scenes') or [{}])[0].get('clip')) and not j.get('finish_now')
     s['quota_status']=quotas.summary(STATE,time.time());s['version']=VERSION
+    s['claude_api']=claude_api_view()
     s['usage']=account_usage.view(STATE)  # which account works now, on which AI, for what (0.1.95)
     s['accounts']=identities.view(STATE,time.time(),int(STATE['settings'].get('flow_cost',OMNI_FLOW_COST)));s.pop('extension_origin',None)
     s['setup']=readiness.setup_missing(STATE);s.setdefault('readiness',{'sites':{},'pending':[]})
@@ -1530,6 +1537,39 @@ def add_task(j, kind, payload, slot, profile=None):
         payload={**payload,**{k:j.get('config',{}).get(k) or CLAUDE_DEFAULTS[k] for k in CLAUDE_DEFAULTS}}
     t={'id':uid(),'job':j['id'],'kind':kind,'payload':payload,'slot':slot,'status':'queued','created':now(),'profile':(profile or j.get('flow_profile')) if kind=='flow_video' else None}
     STATE['tasks'].append(t); j['status']='running'; event(j,f"Tâche préparée : {slot}")
+    if kind=='chat_text' and payload.get('provider')=='claude' and not payload.get('attachments') and claude_api.load(DATA):
+        # 0.1.97: the student's own Claude API key writes the text; any failure gives the task back to the browser.
+        t.update(status='claimed',client='api',claimed=now(),via='api')
+        threading.Thread(target=run_api_task,args=(t['id'],),daemon=True).start()
+
+def run_api_task(task_id):
+    """Writes a Claude text task through the API (outside the lock), then accepts it like a browser result."""
+    with LOCK:
+        t=next((x for x in STATE['tasks'] if x['id']==task_id),None)
+        if not t or t['status']!='claimed' or t.get('client')!='api':return
+        key=claude_api.load(DATA);prompt=t['payload'].get('prompt','');model=t['payload'].get('claude_model')
+    try:
+        if not key:raise claude_api.ApiError('key','Clé API Claude retirée.')
+        text,usage=claude_api.generate(key,prompt,model)
+    except claude_api.ApiError as e:
+        with LOCK:
+            t=next((x for x in STATE['tasks'] if x['id']==task_id),None)
+            if not t or t['status']!='claimed' or t.get('client')!='api':return
+            t.update(status='queued',client=None,api_error=e.kind);t.pop('claimed',None);t.pop('via',None)
+            j=job_by(t['job'])
+            if j:event(j,str(e)+' L’histoire passe par l’onglet Claude du navigateur, comme avant.')
+            save()
+        return
+    with LOCK:
+        t=next((x for x in STATE['tasks'] if x['id']==task_id),None)
+        if not t or t['status']!='claimed' or t.get('client')!='api':return
+        j=job_by(t['job'])
+        if j:event(j,f"Texte écrit par l’API Claude ({usage.get('input_tokens',0)} + {usage.get('output_tokens',0)} jetons).")
+        try:accept_task_result(t,{'ok':True,'text':text,'via':'api'})
+        except Exception as e:
+            t['status']='failed'
+            if j:j['status']='attention';event(j,'Réponse invalide : '+str(e));j['last_error']={'kind':'other','slot':t.get('slot'),'task':t.get('id'),'at':now()}
+        save()
 
 def cover_prompt(j):
     if j.get('cover_style')=='family_poster_v3':return covers.family_poster_prompt(j)
@@ -3655,6 +3695,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                     if entry.get('email'):identities.add(STATE,entry['email'],[name],new_id=uid)
                     else:STATE['sites']=sites
                     save();return self.send_json({'ok':True})
+                elif path=='/api/claude-api':
+                    # Réglages › « Clé API Claude (facultatif) » : save, remove or test. The key never comes back to the page.
+                    if 'key' in b:claude_api.store(DATA,b.get('key'))
+                    message=None
+                    if b.get('test'):
+                        key=claude_api.load(DATA)
+                        if not key:raise ValueError('Aucune clé API Claude enregistrée.')
+                        try:message=claude_api.test(key)
+                        except claude_api.ApiError as e:raise ValueError(str(e)+' Sans clé valide, le studio passe par le navigateur comme avant.')
+                    return self.send_json({'ok':True,'claude_api':claude_api_view(),'message':message})
                 elif path=='/api/settings':
                     if 'language' in b:STATE['settings']['language']=creation_language(b['language'])
                     for k in CLAUDE_DEFAULTS:
